@@ -1,144 +1,163 @@
-import { useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
-import { SettingsProvider, useSettings, GlobalMouseAudio } from './contexts/SettingsContext';
-import Navbar from './components/Navbar';
-import Sidebar from './components/Sidebar';
-import Home from './pages/Home';
-import SectionPage from './pages/SectionPage';
-import SearchResults from './pages/SearchResults';
-import { useKeyboardNavigation } from './hooks/useKeyboardNavigation';
-import CustomCursor from './components/CustomCursor';
-import CanvasBackground from './components/CanvasBackground';
-import { SearchProvider } from './contexts/SearchContext';
-import SearchModal from './components/SearchModal';
-import SettingsMenu from './components/SettingsMenu';
-import DesignerOverlay from './components/DesignerOverlay';
-import SyllabusPage from './pages/syllabus-pro192-spring2021';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-// Component to handle scroll restoration
-function ScrollToTop() {
-  const { pathname } = useLocation();
+const COUNTDOWN_SECONDS = 5;
+const STAR_COUNT = 620;
+
+function HyperspaceCanvas({ secondsLeft }: { secondsLeft: number }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const targetSpeedRef = useRef(3);
+  const finalBurstRef = useRef(false);
 
   useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [pathname]);
-
-  return null;
-}
-
-// Custom hook to detect if device is mobile
-function useIsMobile(breakpoint = 768) {
-  const [isMobile, setIsMobile] = useState(window.innerWidth < breakpoint);
+    const progress = 1 - secondsLeft / COUNTDOWN_SECONDS;
+    finalBurstRef.current = secondsLeft <= 1;
+    targetSpeedRef.current = secondsLeft <= 1 ? 170 : 3 + progress * 52;
+  }, [secondsLeft]);
 
   useEffect(() => {
-    const handleResize = () => setIsMobile(window.innerWidth < breakpoint);
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [breakpoint]);
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !context) return;
 
-  return isMobile;
-}
+    let width = 0;
+    let height = 0;
+    let centerX = 0;
+    let centerY = 0;
+    let depth = 0;
+    let animationFrame = 0;
+    let speed = 3;
 
-function AppContent()  {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [isSidebarExpanded, setIsSidebarExpanded] = useState(true);
-  const [isPortrait, setIsPortrait] = useState(false);
-  const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState(false);
-  const location = useLocation();
-  const { settings } = useSettings();
-  const isMobile = useIsMobile();
+    type Star = { x: number; y: number; z: number; previousZ: number };
+    let stars: Star[] = [];
 
-  // Hamburger controls both open (mobile) and expanded (desktop)
-  const handleSidebarToggle = () => {
-    if (isMobile || isPortrait) {
-      setIsSidebarOpen((prev) => {
-        // When opening on mobile, also expand
-        if (!prev) setIsSidebarExpanded(true);
-        return !prev;
+    const randomStar = (): Star => ({
+      x: (Math.random() - 0.5) * width,
+      y: (Math.random() - 0.5) * height,
+      z: Math.random() * depth,
+      previousZ: 0,
+    });
+
+    const resize = () => {
+      const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      depth = Math.max(width, height);
+      centerX = width / 2;
+      centerY = height / 2;
+      canvas.width = width * ratio;
+      canvas.height = height * ratio;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      stars = Array.from({ length: STAR_COUNT }, () => {
+        const star = randomStar();
+        star.previousZ = star.z;
+        return star;
       });
-    } else {
-      setIsSidebarExpanded((prev) => {
-        // When collapsing on desktop, also close if needed
-        if (prev) setIsSidebarOpen(false);
-        return !prev;
-      });
-    }
-  };
+    };
 
-  // Responsive aspect ratio detection
-  useEffect(() => {
-    function handleResize() {
-      const aspect = window.innerWidth / window.innerHeight;
-      setIsPortrait(aspect < 0.7); // 9:16 is 0.5625, so <0.7 is portrait
-    }
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    const draw = () => {
+      const finalBurst = finalBurstRef.current;
+      context.fillStyle = finalBurst ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 2, 8, 0.18)';
+      context.fillRect(0, 0, width, height);
+      speed += (targetSpeedRef.current - speed) * 0.045;
+
+      for (const star of stars) {
+        star.previousZ = star.z;
+        star.z -= speed;
+
+        if (star.z <= 1) {
+          const recycled = randomStar();
+          star.x = recycled.x;
+          star.y = recycled.y;
+          star.z = depth;
+          star.previousZ = depth;
+          continue;
+        }
+
+        const screenX = (star.x / star.z) * depth + centerX;
+        const screenY = (star.y / star.z) * depth + centerY;
+        const previousX = (star.x / star.previousZ) * depth + centerX;
+        const previousY = (star.y / star.previousZ) * depth + centerY;
+        const proximity = 1 - star.z / depth;
+        const brightness = Math.min(1, proximity * 1.5 + 0.12);
+        const size = Math.max(0.45, proximity * (finalBurst ? 6.5 : 3.4));
+
+        const alpha = finalBurst ? Math.min(1, brightness + 0.42) : Math.min(1, brightness + 0.18);
+        context.strokeStyle = finalBurst
+          ? `rgba(255, 255, 255, ${alpha})`
+          : `rgba(210, ${225 + Math.floor(brightness * 25)}, 255, ${alpha})`;
+        context.lineWidth = size + (finalBurst ? 0.9 : 0.35);
+        context.beginPath();
+        context.moveTo(previousX, previousY);
+        context.lineTo(screenX, screenY);
+        context.stroke();
+      }
+
+      animationFrame = window.requestAnimationFrame(draw);
+    };
+
+    resize();
+    window.addEventListener('resize', resize);
+    draw();
+
+    return () => {
+      window.removeEventListener('resize', resize);
+      window.cancelAnimationFrame(animationFrame);
+    };
   }, []);
 
-  // Close sidebar on route change on mobile
-  useEffect(() => {
-    if (window.innerWidth < 768) {
-      setIsSidebarOpen(false);
-    }
-  }, [location]);
-
-  useKeyboardNavigation();
-
-  // Hamburger checked state: open on mobile/portrait, expanded on desktop
-  const hamburgerChecked = isMobile || isPortrait ? isSidebarOpen : isSidebarExpanded;
-
-  let sidebarProps = {
-    isOpen: isMobile || isPortrait ? isSidebarOpen : true,
-    onClose: () => setIsSidebarOpen(false),
-    isExpanded: isSidebarExpanded,
-    className: '',
-    showCloseButton: isMobile || isPortrait, // <-- add this prop
-  };
-  if (isPortrait) {
-    sidebarProps.isOpen = isSidebarOpen;
-    sidebarProps.isExpanded = false;
-    sidebarProps.className = 'hidden md:block';
-  } else if (!isSidebarExpanded) {
-    sidebarProps.className = 'sidebar-mini';
-  }
-
-  return (
-    <SearchProvider>
-      <GlobalMouseAudio />
-      {settings.customCursorEnabled && <CustomCursor />}
-      <ScrollToTop />
-      <div key={`theme-${settings.theme}-${settings.darkTheme}-${settings.lightTheme}`} className={`min-h-screen bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 relative`}>
-        <CanvasBackground />
-        <Navbar onMenuToggle={handleSidebarToggle} isSidebarExpanded={isSidebarExpanded} isSidebarOpen={hamburgerChecked} onSettingsMenuToggle={() => setIsSettingsMenuOpen(true)} />
-        <div className="flex">
-          <Sidebar {...sidebarProps} />
-          <main className={`flex-1 p-4 transition-all duration-300 ease-in-out ${isSidebarExpanded ? 'md:ml-64' : 'md:ml-20'} relative z-10`}>
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-              <Routes>
-                <Route path="/" element={<Home />} />
-                <Route path="/section/:sectionId" element={<SectionPage />} />
-                <Route path="/search" element={<SearchResults />} />
-                <Route path="/syllabus-pro192-spring2021" element={<SyllabusPage />} />
-              </Routes>
-            </div>
-          </main>
-        </div>
-        {isSettingsMenuOpen && <SettingsMenu onClose={() => setIsSettingsMenuOpen(false)} />}
-        <SearchModal />
-        <DesignerOverlay />
-      </div>
-    </SearchProvider>
-  );
+  return <canvas ref={canvasRef} className="warp-canvas" aria-hidden="true" />;
 }
 
 function App() {
+  const destination = useMemo(
+    () => import.meta.env.VITE_REDIRECT_URL?.trim() || 'https://newpro192.netlify.app/',
+    [],
+  );
+  const [secondsLeft, setSecondsLeft] = useState(COUNTDOWN_SECONDS);
+
+  useEffect(() => {
+    let deadline = Date.now() + COUNTDOWN_SECONDS * 1000;
+    const timer = window.setInterval(() => {
+      const remaining = Math.max(0, deadline - Date.now());
+      setSecondsLeft(Math.ceil(remaining / 1000));
+
+      if (remaining === 0) {
+        if (destination) {
+          window.clearInterval(timer);
+          window.location.replace(destination);
+        } else {
+          deadline = Date.now() + COUNTDOWN_SECONDS * 1000;
+        }
+      }
+    }, 100);
+
+    return () => window.clearInterval(timer);
+  }, [destination]);
+
+  const progress = (secondsLeft / COUNTDOWN_SECONDS) * 360;
+
   return (
-    <BrowserRouter>
-      <SettingsProvider>
-        <AppContent />
-      </SettingsProvider>
-    </BrowserRouter>
+    <main className="warp-page">
+      <HyperspaceCanvas secondsLeft={secondsLeft} />
+      <div className="warp-glow" aria-hidden="true" />
+      <div className="warp-vignette" aria-hidden="true" />
+      <div className={`warp-flash${secondsLeft <= 1 ? ' is-active' : ''}`} aria-hidden="true" />
+
+      <section className={`warp-content${secondsLeft <= 1 ? ' is-final' : ''}`} aria-live="polite">
+        <p className="brand">PRO192</p>
+        <div
+          className="countdown-ring"
+          style={{ '--progress': `${progress}deg` } as React.CSSProperties}
+          aria-label={`Redirecting in ${secondsLeft} seconds`}
+        >
+          <div className="countdown-core"><span>{secondsLeft}</span></div>
+        </div>
+        <h1>Redirecting</h1>
+        {destination && <a href={destination}>Skip <span aria-hidden="true">↗</span></a>}
+      </section>
+    </main>
   );
 }
 
